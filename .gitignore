@@ -1,0 +1,16 @@
+# Local secrets / LLM endpoint config (use config/llm_endpoints.example.json as template)
+config/llm_endpoints.json
+.env
+.env.*
+
+# Runtime / cache / scratch
+_scratch/
+_cache/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/

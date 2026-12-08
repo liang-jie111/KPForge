@@ -1,0 +1,21 @@
+{
+  "_readme": [
+    "模板：复制为 config/llm_endpoints.json 后填入真实 api_key。",
+    "kpforge/config.py 读它作为 doc_view 端点默认值（环境变量优先级更高）。",
+    "api_key 明文：正式文件权限请 600，且不要提交到公共仓库。"
+  ],
+  "endpoints": [
+    {
+      "name": "deepseek-v32-bedrock",
+      "provider": "bedrock",
+      "base_url": "https://bedrock-runtime.us-west-2.amazonaws.com/model/deepseek.v3.2/converse",
+      "model": "deepseek.v3.2",
+      "proxy": "http://10.193.204.1:8080",
+      "api_key": "<在此填 Bedrock API Key>",
+      "max_concurrent": 3,
+      "timeout": 600,
+      "active": true,
+      "comment": "doc_view 语义视图用；proxy 必须过 10.193.204.1:8080，urllib/requests 会被 418 掐掉"
+    }
+  ]
+}

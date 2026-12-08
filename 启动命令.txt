@@ -1,0 +1,14 @@
+# 端点/key 在 config/llm_endpoints.json（本仓自己的配置，不再从 KS 读）
+# 缺失时先复制模板并填 key：cp config/llm_endpoints.example.json config/llm_endpoints.json
+cd /share/decision/data/ai_decision/jie.liang03/KPForge
+pkill -f "kpforge.cli serve"
+ps -aux|grep 18830
+
+# 推荐：用脚本起（v5 = doc_view 语义视图，会真调模型；脚本自己检查端点配置是否就位）
+nohup bash kpforge_serve_v5.sh > _scratch/serve_18830.log 2>&1 &
+
+# v3 = 纯规则、零模型调用
+#   nohup bash kpforge_serve_v5.sh --v3 > _scratch/serve_18830.log 2>&1 &
+
+# 裸 python 起法（等价，但得自己保证端点/key 已在 config/llm_endpoints.json 里）
+#   nohup python3 -m kpforge.cli serve --host 0.0.0.0 --port 18830 > _scratch/serve_18830.log 2>&1 &

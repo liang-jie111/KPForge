@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kpforge"
+version = "0.1.0"
+description = "Knowledge-extraction pipeline skeleton: multi-source parsing -> chunking -> KP extraction -> indexing, wrapped in a harness where every capability is an agent-callable Tool"
+requires-python = ">=3.10"
+dependencies = [
+    "pydantic>=2.5",
+    "openai>=1.30",
+    "httpx>=0.27",
+    "pymupdf>=1.24",
+    "pillow>=10.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+# 切分服务的 HTTP 门面（`kpforge serve`）。核心包不依赖它们 ——
+# 只有部署服务时才装，库用法（import kpforge）保持轻量。
+service = ["fastapi>=0.110", "uvicorn>=0.27", "python-multipart>=0.0.9"]
+
+[project.scripts]
+kpforge = "kpforge.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["kpforge*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
