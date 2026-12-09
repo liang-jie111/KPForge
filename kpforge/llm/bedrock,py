@@ -1,0 +1,115 @@
+"""AWS Bedrock Converse 的最小客户端（DS 3.2）。
+
+为什么单独一个模块：`kpforge/llm/client.py` 走的是 **OpenAI SDK**（本地 vLLM 的
+`/v1/chat/completions`），而 Bedrock 的 `converse` 是另一套协议（`messages` + `system`
++ `inferenceConfig`），URL 也不同。之前只有视图（`view_model.BedrockViewJudge`）用它，
+现在**抽取也走 Bedrock**（与 KS 一致），所以把这块抽出来共用，避免两份请求体各写一遍
+然后慢慢漂移。
+
+本机的公司代理**只对 httpx 放行**（urllib/requests 会被 418 掐掉），所以这里固定 httpx。
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+
+class BedrockUnavailable(RuntimeError):
+    """模型不可用（缺 key / 连不上 / HTTP 错误）。调用方据此降级或报错。"""
+
+
+@dataclass
+class BedrockConverse:
+    """投喂 (system, user) -> 文本。重试只重试 5xx/连接层，4xx 直接抛。"""
+
+    url: str
+    api_key: str
+    model: str = "deepseek.v3.2"
+    proxy: str | None = None
+    temperature: float = 0.0
+    max_tokens: int = 8192
+    timeout: float = 180.0
+    retries: int = 2
+    deadline_at: float | None = None       # time.monotonic() 绝对时点；不够 5s 就不发起
+    calls: int = 0
+    last_ms: int = 0
+    _http: Any = field(default=None, repr=False)
+
+    def available(self) -> bool:
+        return bool(self.url and self.api_key)
+
+    def chat(self, *, system: str, user: str, max_tokens: int | None = None) -> dict[str, Any]:
+        """返回 `{"text", "usage", "ms", "model"}`；失败抛 `BedrockUnavailable`。"""
+        if not self.available():
+            raise BedrockUnavailable("Bedrock 端未配置（缺 url 或 api_key）")
+        try:
+            import httpx
+        except Exception as exc:                       # pragma: no cover 依赖缺失
+            raise BedrockUnavailable("httpx 不可用，无法调用 Bedrock") from exc
+
+        body = {
+            "messages": [{"role": "user", "content": [{"text": user}]}],
+            "system": [{"text": system}] if system else [],
+            "inferenceConfig": {
+                "temperature": min(max(float(self.temperature), 0.0), 1.0),
+                "maxTokens": int(max_tokens or self.max_tokens),
+                "topP": 0.1,
+            },
+        }
+        budget = float(self.timeout)
+        if self.deadline_at is not None:
+            left = self.deadline_at - time.monotonic()
+            if left < 5:
+                raise BedrockUnavailable(f"deadline 用尽（剩余 {max(0.0, left):.0f}s）")
+            budget = min(budget, left)
+
+        kwargs: dict[str, Any] = {
+            "timeout": httpx.Timeout(budget),
+            "headers": {"Authorization": f"Bearer {self.api_key}",
+                        "Content-Type": "application/json"},
+        }
+        if self.proxy:
+            kwargs["proxy"] = self.proxy
+        started = time.time()
+        last: Exception | None = None
+        for attempt in range(max(0, int(self.retries)) + 1):
+            try:
+                with httpx.Client(**kwargs) as client:
+                    resp = client.post(self.url, json=body)
+                    if resp.status_code >= 500:
+                        raise BedrockUnavailable(
+                            f"HTTP {resp.status_code}（第 {attempt + 1} 次）: {resp.text[:160]}")
+                    if resp.status_code >= 400:
+                        raise BedrockUnavailable(      # 4xx 是请求内容问题，不重试
+                            f"HTTP {resp.status_code}: {resp.text[:200]}")
+                    data = resp.json()
+                self.calls += 1
+                self.last_ms = int((time.time() - started) * 1000)
+                text = "".join(
+                    item.get("text", "")
+                    for item in ((data.get("output") or {}).get("message") or {})
+                    .get("content", []) or []
+                    if isinstance(item, dict))
+                if not text.strip():
+                    raise BedrockUnavailable("模型返回空文本")
+                return {"text": text, "usage": data.get("usage") or {},
+                        "ms": self.last_ms, "model": self.model}
+            except BedrockUnavailable as exc:
+                last = exc
+                if resp_status_4xx(exc):
+                    raise
+            except Exception as exc:                   # 连接层/解析层
+                last = exc
+            if attempt < int(self.retries):
+                if self.deadline_at is not None and self.deadline_at - time.monotonic() < 10:
+                    break
+                time.sleep(1.5 * (attempt + 1))
+        raise BedrockUnavailable(f"{self.url}: {last}")
+
+
+def resp_status_4xx(exc: BaseException) -> bool:
+    """`BedrockUnavailable` 里带 4xx 的不重试（重试解决不了"请求本身错"）。"""
+    text = str(exc)
+    return text.startswith("HTTP 4")
